@@ -1,0 +1,327 @@
+import { z } from "zod";
+import { promises as fs } from "fs";
+import { resolveProvider, type ProviderFactoryConfig } from "../providers/factory.js";
+import type { VLMProvider, PageImage, RawVLMResponse } from "../providers/types.js";
+import type { GroundedField } from "../providers/types.js";
+import {
+  type ExtractionOptions,
+  type ExtractionResult,
+  type ExtractedTable,
+  type FieldResult,
+  type IngestedPage,
+  type TileOptions,
+} from "./types.js";
+import { compileZodToJsonSchema } from "../compiler/zod-compiler.js";
+import { planTiling, needsTiling } from "../tiling/tiler.js";
+import { cropTile, getImageMetadata } from "../tiling/cutter.js";
+import { TableStitcher } from "../stitcher/table-stitcher.js";
+import { InvariantEngine, type InvariantReport } from "../validators/invariants.js";
+
+export interface ExtractorConfig extends ProviderFactoryConfig {}
+
+function toBase64String(buffer: Buffer): string {
+  return buffer.toString("base64");
+}
+
+function detectMimeType(buffer: Buffer): string {
+  if (buffer[0] === 0x25 && buffer[1] === 0x50 && buffer[2] === 0x44 && buffer[3] === 0x46) {
+    return "application/pdf";
+  }
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+    return "image/png";
+  }
+  if (buffer[0] === 0xff && buffer[1] === 0xd8) {
+    return "image/jpeg";
+  }
+  if (buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46) {
+    return "image/gif";
+  }
+  if (buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46) {
+    return "image/webp";
+  }
+  return "image/png";
+}
+
+const A4_PAGE_SIZE = { width: 595, height: 842 };
+
+function isDocumentImage(mimeType: string): boolean {
+  return mimeType === "application/pdf";
+}
+
+async function readInput(input: Buffer | Uint8Array | string): Promise<{ buffer: Buffer; mimeType: string }> {
+  if (typeof input === "string") {
+    const dataUri = input.match(/^data:([^;]+);base64,(.+)$/);
+    if (dataUri) {
+      return { buffer: Buffer.from(dataUri[2], "base64"), mimeType: dataUri[1] };
+    }
+    try {
+      await fs.access(input);
+      const buffer = await fs.readFile(input);
+      return { buffer, mimeType: detectMimeType(buffer) };
+    } catch {
+      return { buffer: Buffer.from(input, "base64"), mimeType: "image/png" };
+    }
+  }
+  const buffer = Buffer.isBuffer(input) ? input : Buffer.from(input);
+  return { buffer, mimeType: detectMimeType(buffer) };
+}
+
+function wrapSchema<T>(userSchema: z.ZodType<T>) {
+  const BBoxSchema = z.array(z.number()).length(4);
+  const GroundingSchema = z.object({
+    pageIndex: z.number(),
+    field: z.string(),
+    value: z.unknown(),
+    bbox: BBoxSchema,
+    confidence: z.number().optional(),
+  });
+  const CellSpanSchema = z.object({
+    rowspan: z.number().optional(),
+    colspan: z.number().optional(),
+  });
+  const TableSchema = z.object({
+    pageIndex: z.number(),
+    rows: z.array(z.array(z.unknown())),
+    header: z.array(z.string()).optional(),
+    bbox: BBoxSchema,
+    html: z.string().optional(),
+    spans: z.array(z.array(CellSpanSchema.optional()).optional()).optional(),
+  });
+  return z.object({
+    data: userSchema,
+    groundings: z.array(GroundingSchema).optional(),
+    tables: z.array(TableSchema).optional(),
+  });
+}
+
+function buildPrompt(schemaName = "document", options: ExtractionOptions = {}): string {
+  const lines = [
+    `Extract the ${schemaName} from the provided image(s).`,
+    "Return valid JSON matching the requested schema exactly.",
+    "For each extracted field, include a visual grounding with `bbox` as normalized [ymin, xmin, ymax, xmax] coordinates.",
+    "If you detect tables, include them in the `tables` array with rows, header, and bbox.",
+  ];
+  if (options.prompt) {
+    lines.push(`Additional instructions: ${options.prompt}`);
+  }
+  return lines.join("\n");
+}
+
+function buildRepairPrompt(basePrompt: string, report: InvariantReport): string {
+  return [
+    basePrompt,
+    "",
+    "The previous extraction failed the following invariant checks; please correct the output and return the full JSON again:",
+    report.checks
+      .filter((c) => !c.passed)
+      .map((c) => `- ${c.id}: ${c.message ?? `diff ${c.diff}`}`)
+      .join("\n"),
+  ].join("\n");
+}
+
+function collectFields(data: unknown, groundings: GroundedField[]): Record<string, FieldResult> {
+  const fields: Record<string, FieldResult> = {};
+
+  function visit(value: unknown, path: string) {
+    if (Array.isArray(value)) {
+      value.forEach((v, i) => visit(v, path ? `${path}.${i}` : `${i}`));
+      return;
+    }
+    if (value !== null && typeof value === "object") {
+      for (const [k, v] of Object.entries(value)) {
+        visit(v, path ? `${path}.${k}` : k);
+      }
+      return;
+    }
+    const g = groundings.find((gr) => gr.field === path);
+    fields[path] = {
+      value,
+      confidence: g?.confidence ?? 1,
+      pageIndex: g?.pageIndex,
+      bbox: g?.bbox,
+    };
+  }
+
+  visit(data, "");
+  return fields;
+}
+
+function computeGlobalConfidence(invariants: InvariantReport | undefined, groundings: GroundedField[]): number {
+  const invConfidence = invariants?.confidenceScore ?? 1;
+  if (groundings.length === 0) return invConfidence;
+  const groundingAvg =
+    groundings.reduce((sum, g) => sum + (g.confidence ?? 1), 0) / groundings.length;
+  return Math.max(0, Math.min(1, invConfidence * groundingAvg));
+}
+
+export class DocumentExtractor {
+  private baseConfig: ExtractorConfig;
+
+  constructor(config: ExtractorConfig = {}) {
+    this.baseConfig = config;
+  }
+
+  private resolveProvider(options: ExtractionOptions = {}): VLMProvider {
+    if (options.customVLM) return options.customVLM;
+    if (this.baseConfig.customVLM) return this.baseConfig.customVLM;
+    return resolveProvider({
+      provider: options.provider ?? this.baseConfig.provider,
+      apiKey: options.apiKey ?? this.baseConfig.apiKey,
+      model: options.model ?? this.baseConfig.model,
+      baseUrl: options.baseUrl ?? this.baseConfig.baseUrl,
+    });
+  }
+
+  private async ingestPage(input: Buffer | Uint8Array | string): Promise<IngestedPage> {
+    const { buffer, mimeType } = await readInput(input);
+    const base64 = toBase64String(buffer);
+    const image: PageImage = { mimeType, base64, width: 0, height: 0 };
+
+    if (isDocumentImage(mimeType)) {
+      image.width = A4_PAGE_SIZE.width;
+      image.height = A4_PAGE_SIZE.height;
+    } else {
+      const meta = await getImageMetadata(image);
+      image.width = meta.width;
+      image.height = meta.height;
+    }
+
+    return {
+      index: 0,
+      image,
+      size: { width: image.width, height: image.height },
+    };
+  }
+
+  private getTileOptions(options: ExtractionOptions): TileOptions | undefined {
+    if (options.tiling === "off") return undefined;
+    if (options.tiling === "auto" || options.tiling === undefined) {
+      return { maxTileWidth: 1536, maxTileHeight: 1536, overlap: 0.15 };
+    }
+    return options.tiling;
+  }
+
+  private async prepareTiles(page: IngestedPage, options: ExtractionOptions): Promise<PageImage[]> {
+    if (isDocumentImage(page.image.mimeType)) {
+      return [page.image];
+    }
+
+    const tileOpts = this.getTileOptions(options);
+    if (!tileOpts || !needsTiling(page.size, tileOpts)) {
+      return [page.image];
+    }
+
+    const plan = planTiling(page.index, page.size, tileOpts);
+    const tileImages: PageImage[] = [];
+    for (const tile of plan.tiles) {
+      const cropped = await cropTile(page.image, tile);
+      tileImages.push(cropped);
+      options.onProgress?.({ step: "tiling", page: page.index, tile: tile.row * tile.cols + tile.col });
+    }
+    return tileImages;
+  }
+
+  private runInvariants(
+    data: unknown,
+    tables: ExtractedTable[],
+    options: ExtractionOptions
+  ): InvariantReport {
+    const engine = new InvariantEngine();
+    for (const check of options.invariants ?? []) {
+      engine.addCheck(check);
+    }
+    const context: Record<string, unknown> =
+      data !== null && typeof data === "object" ? { ...data, tables } : { value: data, tables };
+    return engine.check(context);
+  }
+
+  private async callProvider(
+    provider: VLMProvider,
+    tileImages: PageImage[],
+    prompt: string,
+    schema: Record<string, unknown>,
+    options: ExtractionOptions
+  ): Promise<RawVLMResponse> {
+    options.onProgress?.({ step: "vlm", page: 0 });
+    return provider.extract({
+      images: tileImages,
+      prompt,
+      schema,
+      responseMimeType: "application/json",
+      maxTokens: options.maxTokens,
+      temperature: options.temperature ?? 0,
+      seed: options.seed,
+    });
+  }
+
+  async extract<T>(
+    input: Buffer | Uint8Array | string,
+    schema: z.ZodType<T>,
+    options: ExtractionOptions = {}
+  ): Promise<ExtractionResult<T>> {
+    const start = Date.now();
+    const provider = this.resolveProvider(options);
+
+    const page = await this.ingestPage(input);
+    const tileImages = await this.prepareTiles(page, options);
+
+    const wrappedSchema = wrapSchema(schema);
+    const providerSchema = compileZodToJsonSchema(wrappedSchema);
+    const prompt = buildPrompt(schema.constructor.name, options);
+
+    let raw = await this.callProvider(provider, tileImages, prompt, providerSchema, options);
+    let parsed: { data: unknown; groundings?: GroundedField[]; tables?: ExtractedTable[] };
+    try {
+      parsed = JSON.parse(raw.text);
+    } catch {
+      throw new Error(`Provider returned invalid JSON: ${raw.text.slice(0, 200)}`);
+    }
+
+    let data: T = wrappedSchema.shape.data.parse(parsed.data) as T;
+    let groundings = parsed.groundings ?? [];
+    let tables = parsed.tables ?? [];
+    let invariantReport: InvariantReport | undefined;
+    let repairs = 0;
+
+    if (options.prove) {
+      invariantReport = this.runInvariants(data, tables, options);
+
+      if (!invariantReport.ok && options.autoRepair) {
+        const repairPrompt = buildRepairPrompt(prompt, invariantReport);
+        const repairRaw = await this.callProvider(
+          provider,
+          tileImages,
+          repairPrompt,
+          providerSchema,
+          options
+        );
+        const repairParsed: typeof parsed = JSON.parse(repairRaw.text);
+        data = wrappedSchema.shape.data.parse(repairParsed.data) as T;
+        groundings = repairParsed.groundings ?? [];
+        tables = repairParsed.tables ?? [];
+        invariantReport = this.runInvariants(data, tables, options);
+        repairs = 1;
+      }
+    }
+
+    const stitchedTables = new TableStitcher().stitch(tables);
+    const confidence = computeGlobalConfidence(invariantReport, groundings);
+    const fields = collectFields(data, groundings);
+
+    return {
+      data,
+      confidence,
+      fields,
+      tables: stitchedTables,
+      groundings,
+      invariants: invariantReport,
+      provenance: {
+        provider: provider.name,
+        model: (provider as { model?: string }).model ?? "unknown",
+        durationMs: Date.now() - start,
+        tilesUsed: tileImages.length,
+        repairs,
+      },
+    };
+  }
+}
