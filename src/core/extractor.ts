@@ -154,6 +154,71 @@ function computeGlobalConfidence(invariants: InvariantReport | undefined, ground
   return Math.max(0, Math.min(1, invConfidence * groundingAvg));
 }
 
+export interface InferredField {
+  name: string;
+  type: "string" | "number" | "boolean" | "date" | "array" | "object";
+  description: string;
+  optional?: boolean;
+  itemType?: "string" | "number" | "boolean" | "date" | "object";
+}
+
+export interface SchemaDiscoveryResult {
+  inferredZodCode: string;
+  detectedType: string;
+  summary: string;
+}
+
+const FieldTypeSchema = z.enum(["string", "number", "boolean", "date", "array", "object"]);
+const ItemTypeSchema = z.enum(["string", "number", "boolean", "date", "object"]);
+
+const DiscoveryResponseSchema = z.object({
+  detectedType: z.string(),
+  summary: z.string(),
+  fields: z.array(
+    z.object({
+      name: z.string(),
+      type: FieldTypeSchema,
+      description: z.string(),
+      optional: z.boolean().optional(),
+      itemType: ItemTypeSchema.optional(),
+    })
+  ),
+});
+
+function zodTypeCode(type: InferredField["type"], itemType?: InferredField["itemType"]): string {
+  switch (type) {
+    case "string":
+      return "z.string()";
+    case "number":
+      return "z.number()";
+    case "boolean":
+      return "z.boolean()";
+    case "date":
+      return "z.string()";
+    case "array":
+      if (itemType === "object") return "z.array(z.record(z.unknown()))";
+      return `z.array(z.${itemType ?? "string"}())`;
+    case "object":
+      return "z.record(z.unknown())";
+    default:
+      return "z.unknown()";
+  }
+}
+
+function buildZodCode(detectedType: string, fields: InferredField[]): string {
+  const safeName = detectedType
+    .replace(/[^a-zA-Z0-9_]/g, "_")
+    .replace(/^(?=\d)/, "_") || "Document";
+  const lines = fields
+    .map((f) => {
+      const code = zodTypeCode(f.type, f.itemType);
+      const optional = f.optional ? ".optional()" : "";
+      return `  ${f.name}: ${code}${optional}, // ${f.description}`;
+    })
+    .join("\n");
+  return `const ${safeName}Schema = z.object({\n${lines}\n});`;
+}
+
 export class DocumentExtractor {
   private baseConfig: ExtractorConfig;
 
@@ -322,6 +387,41 @@ export class DocumentExtractor {
         tilesUsed: tileImages.length,
         repairs,
       },
+    };
+  }
+
+  /**
+   * Discover the document type and suggest a Zod schema by visually inspecting
+   * the provided file, buffer or data URI.
+   */
+  async inferSchema(
+    input: Buffer | Uint8Array | string,
+    options: ExtractionOptions = {}
+  ): Promise<SchemaDiscoveryResult> {
+    const opts = { maxTokens: 4096, temperature: 0, ...options };
+    const provider = this.resolveProvider(opts);
+    const page = await this.ingestPage(input);
+    const tileImages = await this.prepareTiles(page, opts);
+
+    const prompt = [
+      "You are a document schema discovery assistant.",
+      "Inspect the provided document and identify its real-world document type (invoice, contract, technical specification, business guide, financial report, etc.).",
+      "Return a concise summary, the detected document type, and a list of the most important fields that should be extracted from this document.",
+      "For each field provide a name, Zod-compatible type (string, number, boolean, date, array, object), a brief description, whether it is optional, and for arrays the primitive itemType.",
+      "Return valid JSON only.",
+      ...(opts.prompt ? [`Additional instructions: ${opts.prompt}`] : []),
+    ].join("\n");
+
+    const schema = compileZodToJsonSchema(DiscoveryResponseSchema);
+    const raw = await this.callProvider(provider, tileImages, prompt, schema, opts);
+
+    const parsed = DiscoveryResponseSchema.parse(JSON.parse(raw.text));
+    const inferredZodCode = buildZodCode(parsed.detectedType, parsed.fields);
+
+    return {
+      detectedType: parsed.detectedType,
+      summary: parsed.summary,
+      inferredZodCode,
     };
   }
 }

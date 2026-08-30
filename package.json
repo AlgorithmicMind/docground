@@ -1,6 +1,6 @@
 {
   "name": "docground",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Extract with sight. Prove with math.",
   "type": "module",
   "main": "dist/index.js",
@@ -26,6 +26,14 @@
   ],
   "author": "",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AlgorithmicMind/docground.git"
+  },
+  "bugs": {
+    "url": "https://github.com/AlgorithmicMind/docground/issues"
+  },
+  "homepage": "https://github.com/AlgorithmicMind/docground#readme",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
     "@google/genai": "^0.14.0",

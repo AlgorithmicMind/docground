@@ -6,6 +6,7 @@ export * from "./validators/invariants.js";
 
 export * from "./core/types.js";
 export { DocumentExtractor } from "./core/extractor.js";
+export type { InferredField, SchemaDiscoveryResult } from "./core/extractor.js";
 
 export * from "./providers/types.js";
 export { resolveProvider } from "./providers/factory.js";

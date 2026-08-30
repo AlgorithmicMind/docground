@@ -2,7 +2,7 @@
 
 > **Extract with sight. Prove with math.**
 
-[![CI](https://github.com/docground/docground/actions/workflows/ci.yml/badge.svg)](https://github.com/docground/docground/actions/workflows/ci.yml)
+[![CI](https://github.com/AlgorithmicMind/docground/actions/workflows/ci.yml/badge.svg)](https://github.com/AlgorithmicMind/docground/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/docground.svg)](https://www.npmjs.com/package/docground)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -101,6 +101,25 @@ console.log(result.data);
 console.log(result.groundings);
 ```
 
+### Zero-Config Schema Discovery
+
+Don't know the structure of a PDF? Let `docground` inspect it first and suggest a Zod schema.
+
+```ts
+const extractor = new DocumentExtractor();
+
+const { detectedType, summary, inferredZodCode } = await extractor.inferSchema(
+  "mystery-document.pdf"
+);
+
+console.log("Type:", detectedType);   // e.g. "invoice", "business case"
+console.log("Summary:", summary);
+console.log("Suggested schema:");
+console.log(inferredZodCode);         // ready-to-use `const SomethingSchema = z.object({ ... })`
+```
+
+`inferSchema` performs a fast visual pass over the document, classifies the document type and emits the most likely fields with their Zod-compatible types. You can then refine the generated code, paste it into your project and call `extract()` with it.
+
 ---
 
 ## Public API Reference
@@ -136,6 +155,23 @@ Extracts structured data from a file path, `Buffer`, `Uint8Array` or data URI.
 | `seed` | Deterministic seed |
 | `onProgress` | Progress callback `(p) => void` |
 
+### `inferSchema(input, options?)`
+
+Inspects a file, `Buffer`, `Uint8Array` or data URI and suggests a Zod schema.
+
+```ts
+const discovery = await new DocumentExtractor().inferSchema("unknown.pdf", {
+  provider: "gemini",
+  maxTokens: 4096,
+});
+```
+
+| Return field | Description |
+|---|---|
+| `detectedType: string` | Real-world document type, e.g. `invoice`, `business case`, `contract` |
+| `summary: string` | Brief description of what the document contains |
+| `inferredZodCode: string` | Generated `const ...Schema = z.object({ ... })` string you can refine and use |
+
 ### `ExtractionResult<T>`
 
 | Field | Description |
@@ -170,6 +206,27 @@ invariants: [
 | Anthropic | ✅ | ✅ Native | Document block with `application/pdf` |
 | OpenAI | ✅ | ❌ | Convert PDF to images before sending |
 | Custom | ✅ | ✅ | Implement `VLMProvider` interface |
+
+---
+
+## Recommended Vision Models
+
+`docground` requires a **multimodal (VLM) model** with both **visual/spatial understanding** and **Structured Outputs / JSON mode**. The following model IDs are known to work as of **August 2026**; always pin to a model snapshot in production to avoid unexpected behavior.
+
+- **Google Gemini** — `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-3.1-flash`, `gemini-3.1-pro`.
+  - Native PDF input, 1M context and strong document/infographic reading.
+  - `gemini-3.6-flash` is a higher-capacity Flash option; `gemini-3.5-flash-lite` is a lower-cost GA option.
+
+- **OpenAI** — `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`.
+  - As of August 2026, these are OpenAI's production vision models; all support `low`/`high`/`original`/`auto` image detail.
+  - Use `original` detail for OCR and coordinate-sensitive work; PDFs must be converted to images before sending.
+
+- **Anthropic** — `claude-fable-5`, `claude-opus-4.8`, `claude-sonnet-4.6`.
+  - `claude-fable-5` is Anthropic's generally available frontier model in August 2026 and supports vision tasks.
+  - `claude-opus-4.8` and `claude-sonnet-4.6` are alternatives; Sonnet 4.6 offers a 1M context window in beta.
+  - Supports both `application/pdf` document blocks and standard images.
+
+You can also wire any open-weight VLM (e.g. Qwen, LLaVA, InternVL) by implementing the `VLMProvider` interface and passing it as `customVLM`.
 
 ---
 
