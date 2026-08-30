@@ -78,7 +78,7 @@ function decodeBase64(value: string): Buffer {
   return buffer;
 }
 
-async function readInput(input: Buffer | Uint8Array | string): Promise<{ buffer: Buffer; mimeType: string }> {
+async function readInput(input: Uint8Array | string): Promise<{ buffer: Buffer; mimeType: string }> {
   if (typeof input === "string") {
     const dataUri = input.match(/^data:([^;]+);base64,(.+)$/);
     if (dataUri) {
@@ -294,7 +294,7 @@ export class DocumentExtractor {
     });
   }
 
-  private async ingestPage(input: Buffer | Uint8Array | string): Promise<IngestedPage> {
+  private async ingestPage(input: Uint8Array | string): Promise<IngestedPage> {
     const { buffer, mimeType } = await readInput(input);
     if (buffer.length === 0) {
       throw new DocGroundError("Input is empty. Provide a non-empty file, Buffer or data URI.");
@@ -388,51 +388,95 @@ export class DocumentExtractor {
   }
 
   async extract<T>(
-    input: Buffer | Uint8Array | string,
+    input: Uint8Array | string,
     schema: z.ZodType<T>,
-    options: ExtractionOptions = {}
+    options?: ExtractionOptions
   ): Promise<ExtractionResult<T>> {
     const start = Date.now();
-    const provider = this.resolveProvider(options);
+    const opts = options ?? {};
+    const provider = this.resolveProvider(opts);
 
     const page = await this.ingestPage(input);
-    const tileImages = await this.prepareTiles(page, options);
+    const tileImages = await this.prepareTiles(page, opts);
 
     const wrappedSchema = wrapSchema(schema);
     const providerSchema = compileZodToJsonSchema(wrappedSchema);
-    const prompt = buildPrompt(schema.constructor.name, options);
+    const prompt = buildPrompt(schema.constructor.name, opts);
 
-    let raw = await this.callProvider(provider, tileImages, prompt, providerSchema, options);
+    let raw: RawVLMResponse;
+    try {
+      raw = await this.callProvider(provider, tileImages, prompt, providerSchema, opts);
+    } catch (err) {
+      throw new DocGroundError(
+        `Provider "${provider.name}" failed during extraction.`,
+        err instanceof Error ? err : undefined
+      );
+    }
+
     let parsed: { data: unknown; groundings?: GroundedField[]; tables?: ExtractedTable[] };
     try {
       parsed = JSON.parse(raw.text);
-    } catch {
-      throw new Error(`Provider returned invalid JSON: ${raw.text.slice(0, 200)}`);
+    } catch (err) {
+      throw new DocGroundError(
+        `Provider "${provider.name}" returned invalid JSON: ${raw.text.slice(0, 200)}`,
+        err instanceof Error ? err : undefined
+      );
     }
 
-    let data: T = wrappedSchema.shape.data.parse(parsed.data) as T;
+    let data: T;
+    try {
+      data = wrappedSchema.shape.data.parse(parsed.data) as T;
+    } catch (err) {
+      throw new DocGroundError(
+        `Provider "${provider.name}" output does not match the requested schema.`,
+        err instanceof Error ? err : undefined
+      );
+    }
     let groundings = parsed.groundings ?? [];
     let tables = parsed.tables ?? [];
     let invariantReport: InvariantReport | undefined;
     let repairs = 0;
 
-    if (options.prove) {
-      invariantReport = this.runInvariants(data, tables, options);
+    if (opts.prove) {
+      invariantReport = this.runInvariants(data, tables, opts);
 
-      if (!invariantReport.ok && options.autoRepair) {
+      if (!invariantReport.ok && opts.autoRepair) {
         const repairPrompt = buildRepairPrompt(prompt, invariantReport);
-        const repairRaw = await this.callProvider(
-          provider,
-          tileImages,
-          repairPrompt,
-          providerSchema,
-          options
-        );
-        const repairParsed: typeof parsed = JSON.parse(repairRaw.text);
-        data = wrappedSchema.shape.data.parse(repairParsed.data) as T;
+        let repairRaw: RawVLMResponse;
+        try {
+          repairRaw = await this.callProvider(
+            provider,
+            tileImages,
+            repairPrompt,
+            providerSchema,
+            opts
+          );
+        } catch (err) {
+          throw new DocGroundError(
+            `Provider "${provider.name}" failed during auto-repair.`,
+            err instanceof Error ? err : undefined
+          );
+        }
+        let repairParsed: typeof parsed;
+        try {
+          repairParsed = JSON.parse(repairRaw.text);
+        } catch (err) {
+          throw new DocGroundError(
+            `Provider "${provider.name}" returned invalid JSON during auto-repair: ${repairRaw.text.slice(0, 200)}`,
+            err instanceof Error ? err : undefined
+          );
+        }
+        try {
+          data = wrappedSchema.shape.data.parse(repairParsed.data) as T;
+        } catch (err) {
+          throw new DocGroundError(
+            `Provider "${provider.name}" auto-repair output does not match the requested schema.`,
+            err instanceof Error ? err : undefined
+          );
+        }
         groundings = repairParsed.groundings ?? [];
         tables = repairParsed.tables ?? [];
-        invariantReport = this.runInvariants(data, tables, options);
+        invariantReport = this.runInvariants(data, tables, opts);
         repairs = 1;
       }
     }
@@ -462,10 +506,7 @@ export class DocumentExtractor {
    * Discover the document type and suggest a Zod schema by visually inspecting
    * the provided file, buffer or data URI.
    */
-  async inferSchema(
-    input: Buffer | Uint8Array | string,
-    options: ExtractionOptions = {}
-  ): Promise<SchemaDiscoveryResult> {
+  async inferSchema(input: Uint8Array | string, options?: ExtractionOptions): Promise<SchemaDiscoveryResult> {
     const opts = { maxTokens: 4096, temperature: 0, ...options };
     const provider = this.resolveProvider(opts);
     const page = await this.ingestPage(input);
@@ -481,9 +522,25 @@ export class DocumentExtractor {
     ].join("\n");
 
     const schema = compileZodToJsonSchema(DiscoveryResponseSchema);
-    const raw = await this.callProvider(provider, tileImages, prompt, schema, opts);
+    let raw: RawVLMResponse;
+    try {
+      raw = await this.callProvider(provider, tileImages, prompt, schema, opts);
+    } catch (err) {
+      throw new DocGroundError(
+        `Provider "${provider.name}" failed during schema discovery.`,
+        err instanceof Error ? err : undefined
+      );
+    }
 
-    const parsed = DiscoveryResponseSchema.parse(JSON.parse(raw.text));
+    let parsed: z.infer<typeof DiscoveryResponseSchema>;
+    try {
+      parsed = DiscoveryResponseSchema.parse(JSON.parse(raw.text));
+    } catch (err) {
+      throw new DocGroundError(
+        `Provider "${provider.name}" returned invalid schema discovery JSON: ${raw.text.slice(0, 200)}`,
+        err instanceof Error ? err : undefined
+      );
+    }
     const inferredZodCode = buildZodCode(parsed.detectedType, parsed.fields);
 
     return {

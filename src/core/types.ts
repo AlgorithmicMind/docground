@@ -27,7 +27,7 @@ export interface ExtractionProvenance {
   repairs: number;
 }
 
-export interface ExtractionResult<T> {
+export interface ExtractionResult<T = unknown> {
   /** Typed extraction payload. */
   data: T;
   /** Global confidence score in [0, 1]. */
