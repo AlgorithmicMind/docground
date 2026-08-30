@@ -12,6 +12,8 @@
 
 ## One-line demo
 
+Set `GEMINI_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` (or pass `apiKey` in options):
+
 ```ts
 import { z } from "zod";
 import { DocumentExtractor } from "docground";
@@ -132,7 +134,7 @@ Creates an extractor with an optional default provider.
 new DocumentExtractor({
   provider: "gemini",
   apiKey: process.env.GEMINI_API_KEY,
-  model: "gemini-3.1-flash-lite",
+  model: "gemini-3.7-flash",
 });
 ```
 
@@ -213,17 +215,16 @@ invariants: [
 
 `docground` requires a **multimodal (VLM) model** with both **visual/spatial understanding** and **Structured Outputs / JSON mode**. The following model IDs are known to work as of **August 2026**; always pin to a model snapshot in production to avoid unexpected behavior.
 
-- **Google Gemini** — `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-3.1-flash`, `gemini-3.1-pro`.
+- **Google Gemini** — `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-3.1-pro`.
   - Native PDF input, 1M context and strong document/infographic reading.
-  - `gemini-3.6-flash` is a higher-capacity Flash option; `gemini-3.5-flash-lite` is a lower-cost GA option.
+  - `gemini-3.7-flash` is the current Flash workhorse for vision and agentic work; `gemini-3.6-flash` is the prior generation; `gemini-3.5-flash-lite` is the lower-cost GA option.
 
 - **OpenAI** — `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`.
   - As of August 2026, these are OpenAI's production vision models; all support `low`/`high`/`original`/`auto` image detail.
   - Use `original` detail for OCR and coordinate-sensitive work; PDFs must be converted to images before sending.
 
-- **Anthropic** — `claude-fable-5`, `claude-opus-4.8`, `claude-sonnet-4.6`.
-  - `claude-fable-5` is Anthropic's generally available frontier model in August 2026 and supports vision tasks.
-  - `claude-opus-4.8` and `claude-sonnet-4.6` are alternatives; Sonnet 4.6 offers a 1M context window in beta.
+- **Anthropic** — `claude-fable-5`, `claude-opus-5`, `claude-sonnet-5`.
+  - `claude-sonnet-5` is the current default for most vision and extraction work; `claude-opus-5` handles complex agentic coding and dense layouts; `claude-fable-5` is the highest-capability option.
   - Supports both `application/pdf` document blocks and standard images.
 
 You can also wire any open-weight VLM (e.g. Qwen, LLaVA, InternVL) by implementing the `VLMProvider` interface and passing it as `customVLM`.
@@ -239,10 +240,10 @@ GEMINI_API_KEY=...
 OPENAI_API_KEY=...
 ANTHROPIC_API_KEY=...
 
-# Optional model overrides
-GEMINI_MODEL=gemini-3.1-flash-lite
+# Optional: override the default model per provider
+GEMINI_MODEL=gemini-3.7-flash
 OPENAI_MODEL=gpt-5.6-luna
-ANTHROPIC_MODEL=claude-opus-5
+ANTHROPIC_MODEL=claude-sonnet-5
 ```
 
 ---

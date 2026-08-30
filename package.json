@@ -1,15 +1,28 @@
 {
   "name": "docground",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Extract with sight. Prove with math.",
   "type": "module",
+  "sideEffects": false,
   "main": "dist/index.js",
+  "module": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
   "files": [
     "dist"
   ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "build": "tsc",
+    "prebuild": "node -e \"require('fs').rmSync('dist', {recursive:true, force:true})\"",
+    "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
@@ -24,7 +37,7 @@
     "pdf",
     "typescript"
   ],
-  "author": "",
+  "author": "AlgorithmicMind",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -48,5 +61,8 @@
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0"
+  },
+  "overrides": {
+    "uuid": "^11.1.1"
   }
 }

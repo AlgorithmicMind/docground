@@ -19,11 +19,27 @@ import { InvariantEngine, type InvariantReport } from "../validators/invariants.
 
 export interface ExtractorConfig extends ProviderFactoryConfig {}
 
+/** Thrown for user-facing, actionable errors (missing keys, bad input, etc.). */
+export class DocGroundError extends Error {
+  declare cause?: Error;
+  constructor(message: string, cause?: Error) {
+    super(message);
+    this.name = "DocGroundError";
+    this.cause = cause;
+  }
+}
+
 function toBase64String(buffer: Buffer): string {
   return buffer.toString("base64");
 }
 
+const SUPPORTED_IMAGE_MIMES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const SUPPORTED_MIME_TYPES = ["application/pdf", ...SUPPORTED_IMAGE_MIMES];
+
 function detectMimeType(buffer: Buffer): string {
+  if (buffer.length === 0) {
+    throw new DocGroundError("Input buffer is empty.");
+  }
   if (buffer[0] === 0x25 && buffer[1] === 0x50 && buffer[2] === 0x44 && buffer[3] === 0x46) {
     return "application/pdf";
   }
@@ -39,7 +55,11 @@ function detectMimeType(buffer: Buffer): string {
   if (buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46) {
     return "image/webp";
   }
-  return "image/png";
+  const preview = buffer.slice(0, 8).toString("hex").toUpperCase();
+  throw new DocGroundError(
+    `Unsupported input format (magic bytes: ${preview}). ` +
+      `Supported inputs are PDF, PNG, JPEG, GIF and WebP.`
+  );
 }
 
 const A4_PAGE_SIZE = { width: 595, height: 842 };
@@ -48,22 +68,59 @@ function isDocumentImage(mimeType: string): boolean {
   return mimeType === "application/pdf";
 }
 
+function decodeBase64(value: string): Buffer {
+  const normalized = value.replace(/\s/g, "");
+  const buffer = Buffer.from(normalized, "base64");
+  // Heuristic: if the decoded buffer is empty or the string was clearly not base64, reject it.
+  if (buffer.length === 0 || !/^[A-Za-z0-9+/=]+$/.test(normalized)) {
+    throw new DocGroundError("Invalid base64 string.");
+  }
+  return buffer;
+}
+
 async function readInput(input: Buffer | Uint8Array | string): Promise<{ buffer: Buffer; mimeType: string }> {
   if (typeof input === "string") {
     const dataUri = input.match(/^data:([^;]+);base64,(.+)$/);
     if (dataUri) {
-      return { buffer: Buffer.from(dataUri[2], "base64"), mimeType: dataUri[1] };
+      try {
+        const buffer = decodeBase64(dataUri[2]);
+        const mimeType = detectMimeType(buffer);
+        if (!SUPPORTED_MIME_TYPES.includes(mimeType)) {
+          throw new DocGroundError(
+            `Data URI payload is not a supported format. Supported: ${SUPPORTED_MIME_TYPES.join(", ")}.`
+          );
+        }
+        return { buffer, mimeType };
+      } catch (err) {
+        if (err instanceof DocGroundError) throw err;
+        throw new DocGroundError("Invalid data URI: could not decode base64 content.", err instanceof Error ? err : undefined);
+      }
     }
+
     try {
       await fs.access(input);
       const buffer = await fs.readFile(input);
-      return { buffer, mimeType: detectMimeType(buffer) };
-    } catch {
-      return { buffer: Buffer.from(input, "base64"), mimeType: "image/png" };
+      const mimeType = detectMimeType(buffer);
+      return { buffer, mimeType };
+    } catch (err) {
+      // As a last resort, try to interpret the string as a raw base64 payload.
+      try {
+        const buffer = decodeBase64(input);
+        const mimeType = detectMimeType(buffer);
+        return { buffer, mimeType };
+      } catch {
+        throw new DocGroundError(
+          "Could not read input as a file path or as base64 data. " +
+            "Provide an existing file path, a data URI (data:image/png;base64,…), or a Buffer/Uint8Array.",
+          err instanceof Error ? err : undefined
+        );
+      }
     }
   }
+
   const buffer = Buffer.isBuffer(input) ? input : Buffer.from(input);
-  return { buffer, mimeType: detectMimeType(buffer) };
+  const mimeType = detectMimeType(buffer);
+  return { buffer, mimeType };
 }
 
 function wrapSchema<T>(userSchema: z.ZodType<T>) {
@@ -239,6 +296,9 @@ export class DocumentExtractor {
 
   private async ingestPage(input: Buffer | Uint8Array | string): Promise<IngestedPage> {
     const { buffer, mimeType } = await readInput(input);
+    if (buffer.length === 0) {
+      throw new DocGroundError("Input is empty. Provide a non-empty file, Buffer or data URI.");
+    }
     const base64 = toBase64String(buffer);
     const image: PageImage = { mimeType, base64, width: 0, height: 0 };
 
@@ -246,9 +306,17 @@ export class DocumentExtractor {
       image.width = A4_PAGE_SIZE.width;
       image.height = A4_PAGE_SIZE.height;
     } else {
-      const meta = await getImageMetadata(image);
-      image.width = meta.width;
-      image.height = meta.height;
+      try {
+        const meta = await getImageMetadata(image);
+        image.width = meta.width;
+        image.height = meta.height;
+      } catch (err) {
+        throw new DocGroundError(
+          "Could not decode image. Ensure the input is a valid PNG, JPEG, GIF or WebP. " +
+            "If you passed a file path, check that the file exists and is not corrupt.",
+          err instanceof Error ? err : undefined
+        );
+      }
     }
 
     return {

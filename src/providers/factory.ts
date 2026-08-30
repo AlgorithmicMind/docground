@@ -17,7 +17,7 @@ function detectProvider(): "gemini" | "openai" | "anthropic" {
   if (process.env.OPENAI_API_KEY) return "openai";
   if (process.env.ANTHROPIC_API_KEY) return "anthropic";
   throw new Error(
-    "No provider configured. Set GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY or pass a customVLM."
+    "No provider configured. Set one of GEMINI_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY, or pass a customVLM."
   );
 }
 
@@ -36,7 +36,13 @@ export function resolveProvider(config: ProviderFactoryConfig = {}): VLMProvider
       });
     case "anthropic":
       return new AnthropicProvider({ apiKey: config.apiKey, model: config.model });
+    case "custom":
+      throw new Error(
+        'Provider "custom" requires a `customVLM` instance. Pass it in the constructor or in the call options.'
+      );
     default:
-      throw new Error(`Unsupported provider: ${provider}`);
+      throw new Error(
+        `Unsupported provider: ${provider}. Use "gemini", "openai", "anthropic" or pass a customVLM.`
+      );
   }
 }

@@ -19,7 +19,7 @@ export class AnthropicProvider implements VLMProvider {
       throw new Error("AnthropicProvider requires an apiKey or ANTHROPIC_API_KEY env variable.");
     }
     this.client = new Anthropic({ apiKey });
-    this.model = config.model ?? process.env.ANTHROPIC_MODEL ?? "claude-opus-5";
+    this.model = config.model ?? process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5";
   }
 
   async extract(params: ExtractionParams): Promise<RawVLMResponse> {

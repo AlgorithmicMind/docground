@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { z } from "zod";
-import { DocumentExtractor } from "../src/core/extractor.js";
+import { DocumentExtractor, DocGroundError } from "../src/core/extractor.js";
 import type { ExtractionParams, RawVLMResponse, VLMProvider } from "../src/providers/types.js";
 import { createBlankImage } from "./fixtures.js";
 
@@ -212,5 +212,39 @@ describe("DocumentExtractor", () => {
     expect(result.provenance.tilesUsed).toBeGreaterThan(1);
     const call = (mockProvider.extract as ReturnType<typeof vi.fn>).mock.calls[0] as [ExtractionParams];
     expect(call[0].images.length).toBeGreaterThan(1);
+  });
+
+  it("throws a DocGroundError for an empty buffer", async () => {
+    const extractor = new DocumentExtractor({
+      customVLM: { name: "mock", extract: vi.fn() },
+    });
+    await expect(extractor.extract(Buffer.alloc(0), Invoice, { tiling: "off" })).rejects.toThrow(
+      DocGroundError
+    );
+  });
+
+  it("throws a DocGroundError for an unsupported input format", async () => {
+    const extractor = new DocumentExtractor({
+      customVLM: { name: "mock", extract: vi.fn() },
+    });
+    await expect(
+      extractor.extract(Buffer.from("plain text, not an image"), Invoice, { tiling: "off" })
+    ).rejects.toThrow(DocGroundError);
+  });
+
+  it("throws a DocGroundError for a missing file path", async () => {
+    const extractor = new DocumentExtractor({
+      customVLM: { name: "mock", extract: vi.fn() },
+    });
+    await expect(
+      extractor.extract("this-file-does-not-exist-12345.pdf", Invoice, { tiling: "off" })
+    ).rejects.toThrow(DocGroundError);
+  });
+
+  it("throws a helpful error when provider is custom without a customVLM", async () => {
+    const extractor = new DocumentExtractor({ provider: "custom" });
+    await expect(extractor.extract(image.buffer, Invoice, { tiling: "off" })).rejects.toThrow(
+      /customVLM/
+    );
   });
 });
