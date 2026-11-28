@@ -98,15 +98,16 @@ export class TableStitcher {
   }
 
   stitch(tables: ExtractedTable[]): ExtractedTable[] {
-    if (tables.length === 0) return [];
+    if (!Array.isArray(tables) || tables.length === 0) return [];
 
     const sorted = [...tables].sort((a, b) => a.pageIndex - b.pageIndex);
+    const first = sorted[0]!;
     const groups: ExtractedTable[][] = [];
-    let current: ExtractedTable[] = [sorted[0]];
+    let current: ExtractedTable[] = [first];
 
     for (let i = 1; i < sorted.length; i++) {
-      const prev = current[current.length - 1];
-      const next = sorted[i];
+      const prev = current[current.length - 1]!;
+      const next = sorted[i]!;
       if (this.canMerge(prev, next)) {
         current.push(next);
       } else {
@@ -120,13 +121,13 @@ export class TableStitcher {
   }
 
   private mergeGroup(group: ExtractedTable[]): ExtractedTable {
-    const first = group[0];
+    const first = group[0]!;
     const merged: ExtractedTable = {
       pageIndex: first.pageIndex,
       header: first.header ? [...first.header] : undefined,
       rows: [],
       bbox: [...first.bbox],
-      html: first.html,
+      html: undefined,
       spans: undefined,
     };
 
@@ -154,7 +155,9 @@ export class TableStitcher {
 
       merged.rows.push(...rows);
       merged.bbox = mergeBboxes(merged.bbox, table.bbox);
-      merged.html = merged.html && table.html ? `${merged.html}\n${table.html}` : merged.html ?? table.html;
+      if (table.html) {
+        merged.html = merged.html ? `${merged.html}\n${table.html}` : table.html;
+      }
     }
 
     return merged;

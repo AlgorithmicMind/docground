@@ -129,7 +129,7 @@ describe("Multi-Domain Extraction", () => {
     const result = await extractor.extract(image.buffer, ClinicalReportSchema, { tiling: "off" });
 
     expect(result.data.patient.name).toBe("John Doe");
-    expect(result.data.biomarkers[0].marker).toBe("Glucose");
+    expect(result.data.biomarkers[0]?.marker).toBe("Glucose");
     expect(result.data.biomarkers).toHaveLength(2);
   });
 

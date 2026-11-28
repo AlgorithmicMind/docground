@@ -7,6 +7,11 @@ export interface ExtractedTable {
   rows: unknown[][];
   header?: string[];
   bbox: NormalizedBBox;
+  /**
+   * Raw HTML representation returned by the VLM, if any.
+   * SECURITY WARNING: This string originates from untrusted model output and
+   * MUST be sanitized (e.g. with DOMPurify) before rendering in a browser DOM.
+   */
   html?: string;
   /** Optional per-cell metadata (colspan/rowspan). */
   spans?: Array<Array<{ rowspan?: number; colspan?: number } | undefined>>;
@@ -48,12 +53,14 @@ export interface TileOptions {
   maxTileWidth?: number;
   /** Maximum tile height in pixels (default 1536). */
   maxTileHeight?: number;
-  /** Overlap ratio between tiles in [0, 1] (default 0.15). */
+  /** Overlap ratio between tiles in [0, 1) (default 0.15). */
   overlap?: number;
   /** Minimum number of pixels per tile. */
   minPixels?: number;
   /** Maximum number of pixels per tile. */
   maxPixels?: number;
+  /** Maximum total tiles generated per page (default 64). */
+  maxTiles?: number;
 }
 
 export interface ExtractionOptions {
@@ -63,8 +70,10 @@ export interface ExtractionOptions {
   model?: string;
   /** API key or falls back to environment variables. */
   apiKey?: string;
-  /** Base URL override for OpenAI-compatible endpoints. */
+  /** Base URL override for OpenAI-compatible endpoints (HTTPS required unless allowInsecureBaseUrl is true for loopback). */
   baseUrl?: string;
+  /** Allow `http://` baseUrl ONLY for loopback hosts (`localhost`, `127.0.0.1`, `::1`). */
+  allowInsecureBaseUrl?: boolean;
   /** Custom VLM provider callable. */
   customVLM?: VLMProvider;
   /** Tiling behaviour: `auto`, `off`, or explicit options. */
@@ -83,6 +92,20 @@ export interface ExtractionOptions {
   seed?: number;
   /** Prompt override. */
   prompt?: string;
+  /**
+   * Whether string inputs may be resolved as local filesystem paths.
+   * Set to `false` when passing untrusted user input (default `true`).
+   */
+  allowFilePaths?: boolean;
+  /**
+   * Optional directory sandbox for file path inputs; resolved paths outside
+   * this directory are rejected.
+   */
+  allowedBaseDir?: string;
+  /** Maximum allowed input payload size in bytes (default 25 MiB). */
+  maxInputBytes?: number;
+  /** Include raw VLM payload previews in error messages (default `false`). */
+  debug?: boolean;
   /** Optional progress callback. */
   onProgress?: (p: { step: string; page: number; tile?: number }) => void;
 }

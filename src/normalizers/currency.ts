@@ -56,7 +56,7 @@ export function parseAccountingNumber(val: string | number): number | null {
   } else if (input.includes(",")) {
     // Decide whether the comma is a decimal or thousands separator.
     const parts = input.split(",");
-    const afterLast = parts[parts.length - 1];
+    const afterLast = parts[parts.length - 1] ?? "";
     if (parts.length === 2 && (afterLast.length === 1 || afterLast.length === 2)) {
       // Most likely decimal (1,50 or 1,5)
       input = input.replace(",", ".");
@@ -69,15 +69,15 @@ export function parseAccountingNumber(val: string | number): number | null {
     const parts = input.split(".");
     if (parts.length > 2) {
       // Multiple dots: the last one is decimal if it has 1-2 trailing digits.
-      const afterLast = parts[parts.length - 1];
+      const afterLast = parts[parts.length - 1] ?? "";
       if (afterLast.length === 1 || afterLast.length === 2) {
         input = parts.slice(0, -1).join("").replace(/\./g, "") + "." + afterLast;
       } else {
         input = input.replace(/\./g, "");
       }
     } else {
-      const before = parts[0];
-      const after = parts[1];
+      const before = parts[0] ?? "";
+      const after = parts[1] ?? "";
       // Single dot with exactly 3 trailing digits and a short integer part
       // is usually a thousands separator (e.g. 1.000).
       if (after.length === 3 && before.length <= 3 && !before.startsWith("0")) {

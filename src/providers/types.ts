@@ -14,7 +14,9 @@ export interface PageImage {
 export interface ExtractionParams {
   /** Pages/images to send to the model. */
   images: PageImage[];
-  /** System / user prompt describing the extraction task. */
+  /** Optional system-level instructions separated from untrusted document content. */
+  systemInstruction?: string;
+  /** User prompt describing the extraction task. */
   prompt: string;
   /** JSON Schema (or provider-specific native schema) the model must follow. */
   schema?: Record<string, unknown>;

@@ -56,7 +56,7 @@ describe("DocumentExtractor", () => {
     expect(result.data.invoiceNumber).toBe("INV-001");
     expect(result.data.total).toBe(121);
     expect(result.groundings).toHaveLength(1);
-    expect(result.fields.invoiceNumber.bbox).toEqual([0.1, 0.1, 0.2, 0.4]);
+    expect(result.fields.invoiceNumber?.bbox).toEqual([0.1, 0.1, 0.2, 0.4]);
     expect(result.confidence).toBeGreaterThan(0);
     expect(result.provenance.provider).toBe("mock");
     expect(result.provenance.tilesUsed).toBe(1);
@@ -180,7 +180,7 @@ describe("DocumentExtractor", () => {
     const result = await extractor.extract(image.buffer, Invoice, { tiling: "off" });
 
     expect(result.tables).toHaveLength(1);
-    expect(result.tables[0].rows).toEqual([
+    expect(result.tables[0]?.rows).toEqual([
       ["A", 1],
       ["B", 2],
     ]);

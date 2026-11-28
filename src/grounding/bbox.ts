@@ -24,6 +24,18 @@ export interface GroundedEntity<T = unknown> {
   source: "vlm" | "ocr" | "anchor";
 }
 
+function validPageSize(pageSize: PageSize): void {
+  if (
+    !pageSize ||
+    !Number.isFinite(pageSize.width) ||
+    !Number.isFinite(pageSize.height) ||
+    pageSize.width <= 0 ||
+    pageSize.height <= 0
+  ) {
+    throw new RangeError("pageSize.width and pageSize.height must be positive finite numbers.");
+  }
+}
+
 function validBox(b: NormalizedBBox): boolean {
   return (
     Number.isFinite(b[0]) &&
@@ -48,6 +60,7 @@ function safeBox(b: NormalizedBBox): NormalizedBBox {
  * Convert absolute pixel coordinates into a normalized [ymin, xmin, ymax, xmax] box.
  */
 export function normalizeBBox(box: PointBox, pageSize: PageSize): NormalizedBBox {
+  validPageSize(pageSize);
   const minX = Math.min(box.x1, box.x2);
   const maxX = Math.max(box.x1, box.x2);
   const minY = Math.min(box.y1, box.y2);
@@ -65,6 +78,7 @@ export function normalizeBBox(box: PointBox, pageSize: PageSize): NormalizedBBox
  * Convert a normalized box back to absolute pixel coordinates.
  */
 export function denormalizeBBox(bbox: NormalizedBBox, pageSize: PageSize): PointBox {
+  validPageSize(pageSize);
   const [ymin, xmin, ymax, xmax] = safeBox(bbox);
   return {
     x1: xmin * pageSize.width,
@@ -108,29 +122,33 @@ export function mergeBoxes(
   boxes: NormalizedBBox[],
   iouThreshold = 0.5
 ): NormalizedBBox[] {
-  if (boxes.length === 0) return [];
+  if (!Array.isArray(boxes) || boxes.length === 0) return [];
+  if (!Number.isFinite(iouThreshold) || iouThreshold <= 0 || iouThreshold > 1) {
+    throw new RangeError("iouThreshold must be a finite number in (0, 1].");
+  }
 
   const working = boxes.map(safeBox);
-  let changed = true;
+  let i = 0;
 
-  while (changed) {
-    changed = false;
-    for (let i = 0; i < working.length; i++) {
-      for (let j = i + 1; j < working.length; j++) {
-        if (iou(working[i], working[j]) >= iouThreshold) {
-          const merged: NormalizedBBox = [
-            Math.min(working[i][0], working[j][0]),
-            Math.min(working[i][1], working[j][1]),
-            Math.max(working[i][2], working[j][2]),
-            Math.max(working[i][3], working[j][3]),
-          ];
-          working.splice(j, 1);
-          working[i] = merged;
-          changed = true;
-          break;
-        }
+  while (i < working.length) {
+    const boxI = working[i]!;
+    let mergedAny = false;
+    for (let j = i + 1; j < working.length; j++) {
+      const boxJ = working[j]!;
+      if (iou(boxI, boxJ) >= iouThreshold) {
+        working[i] = [
+          Math.min(boxI[0], boxJ[0]),
+          Math.min(boxI[1], boxJ[1]),
+          Math.max(boxI[2], boxJ[2]),
+          Math.max(boxI[3], boxJ[3]),
+        ];
+        working.splice(j, 1);
+        mergedAny = true;
+        break;
       }
-      if (changed) break;
+    }
+    if (!mergedAny) {
+      i++;
     }
   }
 

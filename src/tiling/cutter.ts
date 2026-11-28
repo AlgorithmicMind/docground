@@ -2,6 +2,8 @@ import sharp from "sharp";
 import type { PageImage } from "../providers/types.js";
 import type { Tile } from "./tiler.js";
 
+const DEFAULT_LIMIT_INPUT_PIXELS = 64_000_000;
+
 function base64ToBuffer(base64: string): Buffer {
   return Buffer.from(base64, "base64");
 }
@@ -11,9 +13,12 @@ function bufferToBase64(buf: Buffer): string {
 }
 
 export async function getImageMetadata(
-  image: Pick<PageImage, "base64" | "mimeType">
+  image: Pick<PageImage, "base64" | "mimeType">,
+  sourceBuffer?: Buffer,
+  limitInputPixels = DEFAULT_LIMIT_INPUT_PIXELS
 ): Promise<{ width: number; height: number; format: string }> {
-  const meta = await sharp(base64ToBuffer(image.base64)).metadata();
+  const input = sourceBuffer ?? base64ToBuffer(image.base64);
+  const meta = await sharp(input, { limitInputPixels }).metadata();
   if (!meta.width || !meta.height) {
     throw new Error("Could not read image metadata");
   }
@@ -29,7 +34,12 @@ export async function getImageMetadata(
  *
  * The output keeps the same MIME type when possible, falling back to PNG.
  */
-export async function cropTile(image: PageImage, tile: Tile): Promise<PageImage> {
+export async function cropTile(
+  image: PageImage,
+  tile: Tile,
+  sourceBuffer?: Buffer,
+  limitInputPixels = DEFAULT_LIMIT_INPUT_PIXELS
+): Promise<PageImage> {
   const pageW = image.width;
   const pageH = image.height;
 
@@ -43,8 +53,9 @@ export async function cropTile(image: PageImage, tile: Tile): Promise<PageImage>
   }
 
   const format = image.mimeType === "image/jpeg" ? "jpeg" : "png";
+  const input = sourceBuffer ?? base64ToBuffer(image.base64);
 
-  const buf = await sharp(base64ToBuffer(image.base64))
+  const buf = await sharp(input, { limitInputPixels })
     .extract({ left, top, width, height })
     .toFormat(format as "png" | "jpeg")
     .toBuffer();

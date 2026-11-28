@@ -71,11 +71,15 @@ You get `result.data`, `result.groundings`, `result.tables`, `result.invariants`
 ## Installation
 
 ```bash
-npm install docground
-# or
-yarn add docground
-# or
-pnpm add docground
+npm install docground zod
+```
+
+Install the SDK for the provider(s) you use (or pass a `customVLM`):
+
+```bash
+npm install @google/genai       # Gemini
+npm install openai              # OpenAI / OpenAI-compatible
+npm install @anthropic-ai/sdk   # Anthropic
 ```
 
 ---
@@ -255,6 +259,17 @@ npx tsx examples/01_invoice_with_grounding.ts
 npx tsx examples/02_clinical_lab_report.ts
 npx tsx examples/03_legal_pdf_extraction.ts
 ```
+
+---
+
+## Security
+
+When running `docground` in an API or multi-tenant service with untrusted inputs:
+
+- **Filesystem sandboxing:** Pass `allowFilePaths: false` when `input` is supplied by untrusted users (so only Buffers, Uint8Arrays, base64, or data URIs are accepted), or set `allowedBaseDir` and `maxInputBytes` (default 25 MiB).
+- **Safe invariants:** Invariant expressions are evaluated with a restricted arithmetic/logical parser (no `eval` or arbitrary JavaScript execution).
+- **Table HTML:** `result.tables[i].html` comes from model output; sanitize it (e.g. with DOMPurify) before rendering in a browser DOM.
+- **Custom OpenAI `baseUrl`:** Enforces `https://` (unless `allowInsecureBaseUrl: true` is passed for loopback `localhost`/`127.0.0.1`/`::1`) and requires an explicit `apiKey` on non-default hosts.
 
 ---
 

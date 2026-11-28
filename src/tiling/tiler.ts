@@ -23,6 +23,7 @@ export interface TilingPlan {
 const DEFAULT_TILE_WIDTH = 1536;
 const DEFAULT_TILE_HEIGHT = 1536;
 const DEFAULT_OVERLAP = 0.15;
+const DEFAULT_MAX_TILES = 64;
 
 function withDefaults(options?: TileOptions): Required<TileOptions> {
   return {
@@ -31,7 +32,34 @@ function withDefaults(options?: TileOptions): Required<TileOptions> {
     overlap: options?.overlap ?? DEFAULT_OVERLAP,
     minPixels: options?.minPixels ?? 1,
     maxPixels: options?.maxPixels ?? 2_000_000,
+    maxTiles: options?.maxTiles ?? DEFAULT_MAX_TILES,
   };
+}
+
+function validateTilingInputs(
+  pageSize: { width: number; height: number },
+  opts: Required<TileOptions>
+): void {
+  if (
+    !Number.isFinite(pageSize.width) ||
+    !Number.isFinite(pageSize.height) ||
+    pageSize.width <= 0 ||
+    pageSize.height <= 0
+  ) {
+    throw new RangeError("pageSize.width and pageSize.height must be positive finite numbers.");
+  }
+  if (!Number.isFinite(opts.maxTileWidth) || opts.maxTileWidth < 1) {
+    throw new RangeError("maxTileWidth must be a finite number >= 1.");
+  }
+  if (!Number.isFinite(opts.maxTileHeight) || opts.maxTileHeight < 1) {
+    throw new RangeError("maxTileHeight must be a finite number >= 1.");
+  }
+  if (!Number.isFinite(opts.overlap) || opts.overlap < 0 || opts.overlap >= 1) {
+    throw new RangeError("overlap must be a finite number in [0, 1).");
+  }
+  if (!Number.isFinite(opts.maxTiles) || opts.maxTiles < 1) {
+    throw new RangeError("maxTiles must be a finite number >= 1.");
+  }
 }
 
 function clamp(n: number, min: number, max: number): number {
@@ -50,6 +78,7 @@ export function planTiling(
   options?: TileOptions
 ): TilingPlan {
   const opts = withDefaults(options);
+  validateTilingInputs(pageSize, opts);
 
   const tileW = Math.min(pageSize.width, opts.maxTileWidth);
   const tileH = Math.min(pageSize.height, opts.maxTileHeight);
@@ -59,6 +88,12 @@ export function planTiling(
 
   const cols = pageSize.width > tileW ? Math.ceil((pageSize.width - tileW) / stepW) + 1 : 1;
   const rows = pageSize.height > tileH ? Math.ceil((pageSize.height - tileH) / stepH) + 1 : 1;
+
+  if (rows * cols > opts.maxTiles) {
+    throw new RangeError(
+      `Tiling grid requires ${rows * cols} tiles, exceeding maxTiles limit of ${opts.maxTiles}.`
+    );
+  }
 
   const tiles: Tile[] = [];
 

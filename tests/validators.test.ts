@@ -13,7 +13,7 @@ describe("InvariantEngine", () => {
     });
 
     expect(report.ok).toBe(true);
-    expect(report.checks[0].passed).toBe(true);
+    expect(report.checks[0]?.passed).toBe(true);
     expect(report.confidenceScore).toBe(1);
     expect(report.discrepancies).toHaveLength(0);
   });
@@ -29,8 +29,8 @@ describe("InvariantEngine", () => {
     });
 
     expect(report.ok).toBe(false);
-    expect(report.checks[0].passed).toBe(false);
-    expect(report.checks[0].diff).toBeCloseTo(10);
+    expect(report.checks[0]?.passed).toBe(false);
+    expect(report.checks[0]?.diff).toBeCloseTo(10);
     expect(report.discrepancies[0]).toEqual({
       id: "balance",
       actual: 1210,
@@ -53,7 +53,7 @@ describe("InvariantEngine", () => {
     });
 
     expect(report.ok).toBe(true);
-    expect(report.checks[0].passed).toBe(true);
+    expect(report.checks[0]?.passed).toBe(true);
   });
 
   it("flags a mismatch between sum of items and total", () => {
@@ -69,10 +69,10 @@ describe("InvariantEngine", () => {
     });
 
     expect(report.ok).toBe(false);
-    expect(report.checks[0].passed).toBe(false);
-    expect(report.checks[0].actual).toBe(400);
-    expect(report.checks[0].expected).toBe(350);
-    expect(report.checks[0].diff).toBe(50);
+    expect(report.checks[0]?.passed).toBe(false);
+    expect(report.checks[0]?.actual).toBe(400);
+    expect(report.checks[0]?.expected).toBe(350);
+    expect(report.checks[0]?.diff).toBe(50);
   });
 
   it("computes a confidence score with multiple checks", () => {
@@ -105,8 +105,8 @@ describe("InvariantEngine", () => {
     expect(report.confidenceScore).toBeGreaterThanOrEqual(0);
     expect(report.confidenceScore).toBeLessThan(1);
     expect(report.checks).toHaveLength(2);
-    expect(report.checks[0].passed).toBe(false);
-    expect(report.checks[1].passed).toBe(false);
+    expect(report.checks[0]?.passed).toBe(false);
+    expect(report.checks[1]?.passed).toBe(false);
   });
 
   it("supports count and avg aggregations", () => {
@@ -125,8 +125,8 @@ describe("InvariantEngine", () => {
     });
 
     expect(report.ok).toBe(true);
-    expect(report.checks[0].passed).toBe(true);
-    expect(report.checks[1].passed).toBe(true);
+    expect(report.checks[0]?.passed).toBe(true);
+    expect(report.checks[1]?.passed).toBe(true);
   });
 
   it("respects a custom numeric tolerance", () => {

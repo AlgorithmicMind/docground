@@ -14,7 +14,7 @@ describe("tiling", () => {
     it("returns a single tile when the page fits within limits", () => {
       const plan = planTiling(0, { width: 800, height: 600 }, { maxTileWidth: 1024, maxTileHeight: 1024, overlap: 0.15 });
       expect(plan.tiles).toHaveLength(1);
-      expect(plan.tiles[0].bbox).toEqual([0, 0, 1, 1]);
+      expect(plan.tiles[0]?.bbox).toEqual([0, 0, 1, 1]);
     });
 
     it("produces a grid with overlap when the page exceeds tile limits", () => {
@@ -36,7 +36,7 @@ describe("tiling", () => {
       });
 
       expect(plan.tiles.length).toBeGreaterThanOrEqual(2);
-      const first = plan.tiles[0];
+      const first = plan.tiles[0]!;
       const second = plan.tiles.find((t) => t.col === 1 && t.row === 0);
       expect(second).toBeDefined();
       // The second tile should start before the first tile ends.
@@ -81,7 +81,7 @@ describe("tiling", () => {
         overlap: 0.2,
       });
 
-      const firstTile = plan.tiles[0];
+      const firstTile = plan.tiles[0]!;
       const cropped = await cropTile(
         {
           mimeType: largeImage.mimeType,

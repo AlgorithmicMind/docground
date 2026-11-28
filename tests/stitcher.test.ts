@@ -28,9 +28,9 @@ describe("TableStitcher", () => {
     const merged = stitcher.stitch([t1, t2]);
 
     expect(merged).toHaveLength(1);
-    expect(merged[0].rows).toHaveLength(4);
-    expect(merged[0].header).toEqual(["Item", "Qty", "Price"]);
-    expect(merged[0].rows[2]).toEqual(["C", 1, 150]);
+    expect(merged[0]?.rows).toHaveLength(4);
+    expect(merged[0]?.header).toEqual(["Item", "Qty", "Price"]);
+    expect(merged[0]?.rows[2]).toEqual(["C", 1, 150]);
   });
 
   it("does not merge tables with different column counts", () => {
@@ -92,6 +92,6 @@ describe("TableStitcher", () => {
     const stitcher = new TableStitcher();
     const merged = stitcher.stitch([t1, t2]);
 
-    expect(merged[0].spans).toHaveLength(2);
+    expect(merged[0]?.spans).toHaveLength(2);
   });
 });

@@ -8,6 +8,8 @@ export interface ProviderFactoryConfig {
   apiKey?: string;
   model?: string;
   baseUrl?: string;
+  /** Allow `http://` baseUrl ONLY for loopback hosts (`localhost`, `127.0.0.1`, `::1`). */
+  allowInsecureBaseUrl?: boolean;
   /** Inject a custom VLM provider. */
   customVLM?: VLMProvider;
 }
@@ -33,6 +35,7 @@ export function resolveProvider(config: ProviderFactoryConfig = {}): VLMProvider
         apiKey: config.apiKey,
         model: config.model,
         baseUrl: config.baseUrl,
+        allowInsecureBaseUrl: config.allowInsecureBaseUrl,
       });
     case "anthropic":
       return new AnthropicProvider({ apiKey: config.apiKey, model: config.model });
